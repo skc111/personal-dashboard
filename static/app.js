@@ -62,6 +62,8 @@ const state = {
   financePeriod: "month",
   financeMonth: todayISO().slice(0, 7),
   financeYear: todayISO().slice(0, 4),
+  financeLayout: "calendar",
+  financeDay: "",
   subjectTab: "points",
 };
 
@@ -263,13 +265,16 @@ function setSeg(segId, val) {
 }
 const segVal = (segId) => $("#" + segId)?.querySelector(".active")?.dataset.v || "";
 
-function openModal(type, editing = false) {
+function openModal(type, editing = false, date = "") {
   const m = MODALS[type];
   if (!m) return;
   modalType = type;
   $("#modalTitle").textContent = editing ? m.editTitle() : m.title();
   $("#modalBody").innerHTML = m.html();
-  if (type === "trans") { refreshCatOptions(); refreshTripOptions(); autoPickTrip($("#transDate").value || todayISO()); }
+  if (type === "trans") {
+    if (date) $("#transDate").value = date;
+    refreshCatOptions(); refreshTripOptions(); autoPickTrip($("#transDate").value);
+  }
   if (type === "settings") fillSettings();
   if (type === "deadline") setTimeVal("ddlTime", "");
   showModal();
@@ -639,7 +644,7 @@ function renderFinanceYear() {
 
 function renderFinanceMonth() {
   const month = state.financeMonth;
-  const all = state.db.transactions.filter((t) => t.date.startsWith(month));
+  const all = financeMonthRecords();
   const exp = all.filter((t) => t.type === "expense"), inc = all.filter((t) => t.type === "income");
   const mainExp = exp.filter((t) => !t.tripId); // 主账本：不含旅行支出
   const expSum = sum(mainExp, (t) => t.amount), incSum = sum(inc, (t) => t.amount);
@@ -705,17 +710,104 @@ function renderFinanceMonth() {
     }).join("")}</div>` : `<div class="empty" style="padding:14px 0">还没有旅行账本，点右上角「＋ 新建旅行」创建一个</div>`}
   </div>`;
   }
-  $("#transList").innerHTML = all.length
-    ? `<div class="date-group-title">${month} 共 ${all.length} 笔</div>${sortBy(all, ["date"], -1).map((t) => `
-      <div class="item transaction-item" data-id="${t.id}">
-        <div class="body">
-          <div class="title">${esc(t.category)}${t.note ? " · " + esc(t.note) : ""}</div>
-          <div class="meta"><span>${t.date}</span><span class="badge ${t.type}">${t.type === "income" ? "收入" : "支出"}</span>${t.tripId ? '<span class="badge">旅行</span>' : ""}</div>
-        </div>
-        <b style="color:${t.type === "income" ? "var(--ok)" : "var(--danger)"}">${t.type === "income" ? "+" : "-"}${money(t.amount)}</b>
-        <div class="ops"><button class="btn small" data-action="editTrans">编辑</button><button class="btn small danger" data-action="delTrans">删除</button></div>
-      </div>`).join("")}`
-    : `<div class="empty"><span class="empty-ico">💰</span>本月暂无记录<br><button class="btn small" data-modal="trans" style="margin-top:8px">＋ 记一笔</button></div>`;
+  renderFinanceDetails(all);
+}
+
+function financeMonthRecords() {
+  return state.db.transactions.filter(t => t.date.startsWith(state.financeMonth + "-"));
+}
+
+function setFinanceMonth(month) {
+  if (month !== state.financeMonth) state.financeDay = "";
+  state.financeMonth = $("#financeMonth").value = month;
+  state.financeYear = month.slice(0, 4);
+}
+
+function transactionRow(t, showDate = true) {
+  const income = t.type === "income";
+  const type = income ? "income" : "expense";
+  return `<div class="item transaction-item" data-id="${esc(t.id)}">
+    <div class="body">
+      <div class="title">${esc(t.category)}${t.note ? " · " + esc(t.note) : ""}</div>
+      <div class="meta">${showDate ? `<span>${esc(t.date)}</span>` : ""}<span class="badge ${type}">${income ? "收入" : "支出"}</span>${t.tripId ? '<span class="badge">旅行</span>' : ""}</div>
+    </div>
+    <b class="ledger-${type}">${income ? "+" : "−"}${money(t.amount)}</b>
+    <div class="ops"><button class="btn small" data-action="editTrans">编辑</button><button class="btn small danger" data-action="delTrans">删除</button></div>
+  </div>`;
+}
+
+function ledgerTotals(records) {
+  const totals = { income: 0, expense: 0, hasIncome: false, hasExpense: false };
+  for (const t of records) {
+    if (t.type === "income") { totals.income += Number(t.amount) || 0; totals.hasIncome = true; }
+    if (t.type === "expense") { totals.expense += Number(t.amount) || 0; totals.hasExpense = true; }
+  }
+  return totals;
+}
+
+// Use short amounts in narrow cells; the day detail always shows exact cents.
+const ledgerCompactAmount = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
+function ledgerCellAmount(amount) {
+  return amount >= 10000 ? ledgerCompactAmount.format(amount) : amount.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function renderFinanceDetails(records = financeMonthRecords()) {
+  const calendar = state.financeLayout === "calendar";
+  $("#financeLayoutToggle").textContent = calendar ? "切换到列表" : "切换到日历";
+  $("#financeCalendar").hidden = !calendar;
+  const list = $("#transList");
+  list.hidden = calendar;
+  if (!calendar) {
+    list.innerHTML = records.length
+      ? `<div class="date-group-title">${state.financeMonth} 共 ${records.length} 笔</div>${sortBy(records, ["date"], -1).map(t => transactionRow(t)).join("")}`
+      : emptyHTML("💰", "本月暂无记录", "trans");
+    return;
+  }
+
+  const month = state.financeMonth;
+  const first = new Date(month + "-01T12:00");
+  const offset = (first.getDay() + 6) % 7; // Monday first
+  const last = new Date(first);
+  last.setMonth(last.getMonth() + 1, 0);
+  const days = last.getDate();
+  const today = todayISO();
+  const byDay = new Map();
+  for (const t of records) {
+    if (!byDay.has(t.date)) byDay.set(t.date, []);
+    byDay.get(t.date).push(t);
+  }
+  const blank = '<span class="finance-day-blank" aria-hidden="true"></span>';
+  $("#financeCalendarMonth").textContent = `${first.getFullYear()} 年 ${first.getMonth() + 1} 月`;
+  $("#financeCalendarHint").textContent = records.length ? "点选日期查看或补记当天收支" : "本月暂无记录，可点选日期记一笔";
+  $("#financeCalendarGrid").innerHTML = blank.repeat(offset) + Array.from({ length: days }, (_, i) => {
+    const date = `${month}-${pad2(i + 1)}`;
+    const day = byDay.get(date) || [];
+    const { income, expense, hasIncome, hasExpense } = ledgerTotals(day);
+    const summary = [fmtCN(date), day.length ? `${day.length} 笔` : "暂无记录",
+      hasExpense ? `支出 ${money(expense)}` : "", hasIncome ? `收入 ${money(income)}` : ""].filter(Boolean).join("，");
+    return `<button type="button" class="finance-calendar-day${day.length ? " has-records" : ""}" data-ledger-date="${date}"
+      ${date === today ? 'aria-current="date"' : ""} aria-pressed="${date === state.financeDay}" aria-controls="financeDayDetail"
+      aria-label="${summary}" title="${summary}">
+      <span class="finance-day-number">${i + 1}</span>
+      ${hasExpense ? `<span class="ledger-expense finance-day-amount">−${ledgerCellAmount(expense)}</span>` : ""}
+      ${hasIncome ? `<span class="ledger-income finance-day-amount">+${ledgerCellAmount(income)}</span>` : ""}
+    </button>`;
+  }).join("") + blank.repeat((7 - (offset + days) % 7) % 7);
+  renderFinanceDay();
+}
+
+function renderFinanceDay() {
+  const date = state.financeDay;
+  $("#financeDayDetail").hidden = !date;
+  if (!date) return;
+  const rows = state.db.transactions.filter(t => t.date === date);
+  const { expense, income } = ledgerTotals(rows);
+  $("#financeDayTitle").textContent = fmtCN(date) + " · 收支明细";
+  $("#financeDayAdd").dataset.transDate = date;
+  $("#financeDayRows").innerHTML = rows.length
+    ? `<div class="finance-day-totals"><span>支出 <b class="ledger-expense">${money(expense)}</b></span><span>收入 <b class="ledger-income">${money(income)}</b></span><span>${rows.length} 笔</span></div>
+        ${rows.map(t => transactionRow(t, false)).join("")}`
+    : '<div class="empty">这一天还没有收支记录</div>';
 }
 
 function tripDetailHTML(trip) {
@@ -933,7 +1025,7 @@ function bindEvents() {
     const open = e.target.closest("[data-modal]");
     if (open) {
       const type = open.dataset.modal;
-      openModal(type);
+      openModal(type, false, open.dataset.transDate);
       return;
     }
     const goto = e.target.closest("[data-goto]");
@@ -1041,9 +1133,8 @@ function bindEvents() {
   });
   $("#financeMonth").addEventListener("change", event => {
     const month = event.target.value;
-    if (!month) { event.target.value = state.financeMonth; return; }
-    state.financeMonth = month;
-    state.financeYear = month.slice(0, 4);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { event.target.value = state.financeMonth; return; }
+    setFinanceMonth(month);
     renderFinance();
   });
   $("#financeYear").addEventListener("change", event => {
@@ -1053,11 +1144,36 @@ function bindEvents() {
   $("#financeAnnual").addEventListener("click", event => {
     const button = event.target.closest("[data-finance-month]");
     if (!button) return;
-    state.financeMonth = $("#financeMonth").value = button.dataset.financeMonth;
+    setFinanceMonth(button.dataset.financeMonth);
     state.financePeriod = "month";
     renderFinance();
     $("#financeMonth").focus({ preventScroll: true });
     window.scrollTo(0, 0);
+  });
+  $("#financeLayoutToggle").addEventListener("click", () => {
+    state.financeLayout = state.financeLayout === "calendar" ? "list" : "calendar";
+    renderFinanceDetails();
+  });
+  $(".finance-calendar-nav").addEventListener("click", event => {
+    const button = event.target.closest("[data-ledger-step]");
+    if (!button) return;
+    const first = new Date(state.financeMonth + "-01T12:00");
+    first.setMonth(first.getMonth() + Number(button.dataset.ledgerStep));
+    const year = first.getFullYear();
+    if (year < 1 || year > 9999) return;
+    setFinanceMonth(`${String(year).padStart(4, "0")}-${pad2(first.getMonth() + 1)}`);
+    renderFinance();
+  });
+  $("#financeCalendarGrid").addEventListener("click", event => {
+    const button = event.target.closest("[data-ledger-date]");
+    if (!button) return;
+    $("#financeCalendarGrid [aria-pressed=true]")?.setAttribute("aria-pressed", "false");
+    state.financeDay = button.dataset.ledgerDate;
+    button.setAttribute("aria-pressed", "true");
+    renderFinanceDay();
+    const title = $("#financeDayTitle");
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: "nearest" });
   });
   $("#csvBtn").addEventListener("click", exportCSV);
 }

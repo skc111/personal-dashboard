@@ -81,6 +81,20 @@ async function seed(page){
               await page.screenshot({path:path.join(process.env.MOBILE_SCREENSHOTS,'finance-annual.png'),fullPage:true});
             }
             await page.locator('[data-finance-period=month]').click();
+            const today = page.locator('#financeCalendarGrid [aria-current=date]');
+            assert(await today.isVisible());
+            assert.equal(await today.locator('.finance-day-amount').count(),2);
+            assert.equal(await page.locator('#financeCalendarGrid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),7);
+            await today.click();
+            await bounds(page,`${width}/${theme}/calendar-day`);
+            assert.equal(await page.locator('#financeDayRows .transaction-item').count(),10);
+            if(process.env.MOBILE_SCREENSHOTS && width===390 && theme==='light'){
+              await page.locator('.finance-details').screenshot({path:path.join(process.env.MOBILE_SCREENSHOTS,'finance-calendar.png')});
+            }
+            await page.locator('#financeLayoutToggle').click();
+            await bounds(page,`${width}/${theme}/ledger-list`);
+            assert(await page.locator('#transList').isVisible());
+            await page.locator('#financeLayoutToggle').click();
           }
           if(mobile){
             await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));await wait(page);

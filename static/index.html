@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>个人成长面板</title>
-  <link rel="stylesheet" href="style.css?v=1.0.8">
+  <link rel="stylesheet" href="style.css?v=1.0.9">
 </head>
 <body>
 <div class="app">
@@ -83,7 +83,33 @@
           <div class="panel"><div class="panel-head"><h3>每日支出 <span class="muted small-text">蓝 = 主账本 · 橙 = 旅行</span></h3></div><div id="financeBars" class="bars-wrap"></div></div>
         </div>
         <div id="tripPanel"></div>
-        <div id="transList"></div>
+        <section class="panel finance-details" aria-labelledby="financeDetailsTitle">
+          <div class="panel-head">
+            <h3 id="financeDetailsTitle">收支明细</h3>
+            <button type="button" class="btn small" id="financeLayoutToggle" aria-controls="financeCalendar transList">切换到列表</button>
+          </div>
+          <div id="financeCalendar">
+            <div class="finance-calendar-head">
+              <div class="finance-calendar-nav">
+                <button type="button" class="icon-btn" data-ledger-step="-1" aria-label="上个月">‹</button>
+                <strong id="financeCalendarMonth" aria-live="polite"></strong>
+                <button type="button" class="icon-btn" data-ledger-step="1" aria-label="下个月">›</button>
+              </div>
+              <span class="muted finance-calendar-hint">− 支出 · + 收入（元）</span>
+            </div>
+            <div class="finance-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+            <div id="financeCalendarGrid" class="finance-calendar-grid" role="group" aria-label="收支日历"></div>
+            <div id="financeCalendarHint" class="muted finance-calendar-hint"></div>
+            <section id="financeDayDetail" class="finance-day-detail" aria-labelledby="financeDayTitle" hidden>
+              <div class="panel-head">
+                <h4 id="financeDayTitle" tabindex="-1"></h4>
+                <button type="button" class="btn small primary" data-modal="trans" id="financeDayAdd">＋ 记一笔</button>
+              </div>
+              <div id="financeDayRows"></div>
+            </section>
+          </div>
+          <div id="transList" hidden></div>
+        </section>
       </div>
       <div id="financeAnnual" hidden></div>
     </section>
@@ -110,10 +136,10 @@
   </div>
 </div>
 
-<script src="sync-core.js?v=1.0.8" defer></script>
-<script src="sync-client.js?v=1.0.8" defer></script>
-<script src="sync-ui.js?v=1.0.8" defer></script>
-<script src="moments.js?v=1.0.8" defer></script>
-<script src="app.js?v=1.0.8" defer></script>
+<script src="sync-core.js?v=1.0.9" defer></script>
+<script src="sync-client.js?v=1.0.9" defer></script>
+<script src="sync-ui.js?v=1.0.9" defer></script>
+<script src="moments.js?v=1.0.9" defer></script>
+<script src="app.js?v=1.0.9" defer></script>
 </body>
 </html>
