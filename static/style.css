@@ -288,14 +288,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-sof
 .finance-details { --ledger-expense: #b73640; --ledger-income: #187653; }
 [data-theme="dark"] .finance-details { --ledger-expense: var(--danger); --ledger-income: var(--ok); }
 .finance-details > .panel-head, .finance-day-detail .panel-head { gap: 8px; }
-.finance-calendar-head {
-  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
-  gap: 8px; margin-bottom: 12px;
-}
-.finance-calendar-nav { display: flex; align-items: center; gap: 9px; }
-.finance-calendar-nav strong { white-space: nowrap; }
-.finance-calendar-nav .icon-btn { font-size: 22px; line-height: 1; }
 .finance-calendar-hint { font-size: 12px; }
+.finance-calendar-legend { margin-bottom: 8px; }
 #financeCalendarHint { margin-top: 10px; }
 .finance-weekdays, .finance-calendar-grid {
   display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(3px, .65vw, 8px);

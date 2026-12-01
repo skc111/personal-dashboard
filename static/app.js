@@ -777,7 +777,6 @@ function renderFinanceDetails(records = financeMonthRecords()) {
     byDay.get(t.date).push(t);
   }
   const blank = '<span class="finance-day-blank" aria-hidden="true"></span>';
-  $("#financeCalendarMonth").textContent = `${first.getFullYear()} 年 ${first.getMonth() + 1} 月`;
   $("#financeCalendarHint").textContent = records.length ? "点选日期查看或补记当天收支" : "本月暂无记录，可点选日期记一笔";
   $("#financeCalendarGrid").innerHTML = blank.repeat(offset) + Array.from({ length: days }, (_, i) => {
     const date = `${month}-${pad2(i + 1)}`;
@@ -1153,16 +1152,6 @@ function bindEvents() {
   $("#financeLayoutToggle").addEventListener("click", () => {
     state.financeLayout = state.financeLayout === "calendar" ? "list" : "calendar";
     renderFinanceDetails();
-  });
-  $(".finance-calendar-nav").addEventListener("click", event => {
-    const button = event.target.closest("[data-ledger-step]");
-    if (!button) return;
-    const first = new Date(state.financeMonth + "-01T12:00");
-    first.setMonth(first.getMonth() + Number(button.dataset.ledgerStep));
-    const year = first.getFullYear();
-    if (year < 1 || year > 9999) return;
-    setFinanceMonth(`${String(year).padStart(4, "0")}-${pad2(first.getMonth() + 1)}`);
-    renderFinance();
   });
   $("#financeCalendarGrid").addEventListener("click", event => {
     const button = event.target.closest("[data-ledger-date]");
