@@ -2,6 +2,7 @@ package cn.personal.dashboard;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -34,7 +35,7 @@ import okhttp3.*;
 public class MainActivity extends Activity {
     private static final String HOME="https://appassets.androidplatform.net/assets/index.html";
     private static final String BASE="https://dav.jianguoyun.com/dav/";
-    private static final int LIMIT=15*1024*1024, IMPORT=11, EXPORT=12;
+    private static final int LIMIT=15*1024*1024, ATTACHMENT_LIMIT=1024*1024, IMPORT=11, EXPORT=12;
     private static final String KEY="personal-dashboard-sync-v1";
     private WebView web;
     private FrameLayout frame;
@@ -44,7 +45,8 @@ public class MainActivity extends Activity {
     private final OkHttpClient http=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(20,TimeUnit.SECONDS).readTimeout(25,TimeUnit.SECONDS).writeTimeout(25,TimeUnit.SECONDS).callTimeout(35,TimeUnit.SECONDS).build();
     private ValueCallback<Uri[]> fileCallback;
-    private String exportID, exportText;
+    private String exportID;
+    private byte[] exportBytes;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -111,10 +113,8 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams p) {
                 if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=callback;
                 Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-                boolean photo=Arrays.stream(p.getAcceptTypes()).anyMatch(type->type.startsWith("image/"));
-                if(photo){
-                    i.setType("image/*");
-                    i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png","image/webp"});
+                if(p.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE){
+                    i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 } else {
                     i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});
                 }
@@ -214,6 +214,7 @@ public class MainActivity extends Activity {
                     case "configSave":result=saveConfig(args);break;
                     case "dav":result=dav(args);break;
                     case "export":startExport(id,args);return;
+                    case "exportAttachment":exportAttachment(id,args);return;
                     default:throw new IOException("不支持的操作");
                 }
                 reply(id,ok(result));
@@ -315,23 +316,53 @@ public class MainActivity extends Activity {
         return list;
     }
     private void startExport(String id,JSONObject args) throws Exception {
-        String text=args.getString("text"),name=args.getString("name"),mime=args.optString("mime","application/json");
-        if(text.getBytes(StandardCharsets.UTF_8).length>LIMIT)throw new IOException("导出内容过大");
+        byte[] bytes=args.getString("text").getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>LIMIT)throw new IOException("导出内容过大");
+        chooseExportFile(id,args.getString("name"),args.optString("mime","application/json"),bytes);
+    }
+    private void exportAttachment(String id,JSONObject args) throws Exception {
+        String name=args.getString("name"),encoded=args.getString("data");
+        if(name.isEmpty()||name.length()>120||name.contains("/")||name.contains("\\")||encoded.length()>((ATTACHMENT_LIMIT+2)/3)*4)
+            throw new IOException("附件名称或大小无效");
+        byte[] bytes=Base64.decode(encoded,Base64.NO_WRAP);
+        if(bytes.length>ATTACHMENT_LIMIT)throw new IOException("附件超过 1 MB");
+        int dot=name.lastIndexOf('.');
+        String extension=dot<0?"":name.substring(dot+1).toLowerCase(Locale.ROOT);
+        String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+        chooseExportFile(id,name,mime==null?"application/octet-stream":mime,bytes);
+    }
+    private void chooseExportFile(String id,String name,String mime,byte[] bytes) {
         runOnUiThread(()->{
             if(exportID!=null){reply(id,error("请先完成上一次导出"));return;}
-            exportID=id;exportText=text;
+            exportID=id;exportBytes=bytes;
             Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,name);
-            try{startActivityForResult(i,EXPORT);}catch(Exception e){exportID=null;exportText=null;reply(id,error("无法打开系统文件保存窗口"));}
+            try{startActivityForResult(i,EXPORT);}catch(Exception e){exportID=null;exportBytes=null;reply(id,error("无法打开系统文件保存窗口"));}
         });
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==IMPORT&&fileCallback!=null){fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));fileCallback=null;}
+        if(request==IMPORT&&fileCallback!=null){
+            Uri[] picked=null;
+            if(result==RESULT_OK&&data!=null){
+                ClipData selection=data.getClipData();
+                if(selection!=null){
+                    List<Uri> uris=new ArrayList<>();
+                    for(int i=0;i<selection.getItemCount();i++){
+                        Uri uri=selection.getItemAt(i).getUri();
+                        if(uri!=null&&"content".equals(uri.getScheme()))uris.add(uri);
+                    }
+                    if(!uris.isEmpty())picked=uris.toArray(new Uri[0]);
+                }
+                Uri single=data.getData();
+                if(picked==null&&single!=null&&"content".equals(single.getScheme()))picked=new Uri[]{single};
+            }
+            ValueCallback<Uri[]> callback=fileCallback;fileCallback=null;callback.onReceiveValue(picked);
+        }
         if(request==EXPORT&&exportID!=null){
-            String id=exportID,text=exportText;exportID=null;exportText=null;
+            String id=exportID;byte[] bytes=exportBytes;exportID=null;exportBytes=null;
             if(result!=RESULT_OK||data==null||data.getData()==null){reply(id,error("已取消导出"));return;}
             Uri uri=data.getData();worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-                if(out==null)throw new IOException("无法写入所选文件");out.write(text.getBytes(StandardCharsets.UTF_8));out.flush();reply(id,ok(true));
+                if(out==null)throw new IOException("无法写入所选文件");out.write(bytes);out.flush();reply(id,ok(true));
             }catch(Exception e){reply(id,error("导出失败，本地记录仍保留"));}});
         }
     }

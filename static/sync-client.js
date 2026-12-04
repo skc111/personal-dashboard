@@ -13,7 +13,7 @@
     if(!native) return fetch('/api/sync/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard-Client':'sync-v1'},body:JSON.stringify(args),signal:AbortSignal.timeout(45000)})
       .then(async r=>{const data=await r.json(); if(!r.ok||!data.ok) throw Error(data.error||'本地服务连接失败'); return data.value;});
     return new Promise((resolve,reject)=>{
-      const id=String(++rpcID), timer=setTimeout(()=>{callbacks.delete(id);reject(Error('连接超时；本地记录已保留'));},action==='export'?300000:45000);
+      const id=String(++rpcID), timer=setTimeout(()=>{callbacks.delete(id);reject(Error('连接超时；本地记录已保留'));},['export','exportAttachment'].includes(action)?300000:45000);
       callbacks.set(id,{resolve,reject,timer}); root.DashboardNative.request(id,JSON.stringify({action,args}));
     });
   }

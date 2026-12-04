@@ -3,6 +3,9 @@ const Moments = (() => {
   const vaultPrefix = "moments-vault-";
   const entryPrefix = "moments-note-";
   const maxTags = 8;
+  const maxAttachments = 8;
+  const attachmentLimit = 1024 * 1024;
+  const photoPrefix = "data:image/jpeg;base64,";
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
@@ -27,19 +30,19 @@ const Moments = (() => {
     );
   }
 
-  function cipherParams(name, vault, iv) {
-    return { name: "AES-GCM", iv, additionalData: encoder.encode(`dashboard-moments-v1:${name}:${vault}`) };
+  function cipherParams(name, vault, iv, version) {
+    return { name: "AES-GCM", iv, additionalData: encoder.encode(`dashboard-moments-v${version}:${name}:${vault}`) };
   }
 
-  async function seal(key, name, vault, value) {
+  async function seal(key, name, vault, value, version = 1) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ciphertext = await crypto.subtle.encrypt(cipherParams(name, vault, iv), key, encoder.encode(JSON.stringify(value)));
-    return { version: 1, vault, iv: base64(iv), ciphertext: base64(new Uint8Array(ciphertext)) };
+    const ciphertext = await crypto.subtle.encrypt(cipherParams(name, vault, iv, version), key, encoder.encode(JSON.stringify(value)));
+    return { version, vault, iv: base64(iv), ciphertext: base64(new Uint8Array(ciphertext)) };
   }
 
   async function unseal(key, name, packet) {
-    if (packet?.version !== 1 || typeof packet.ciphertext !== "string") throw Error("无法读取加密记录");
-    const bytes = await crypto.subtle.decrypt(cipherParams(name, packet.vault, fromBase64(packet.iv)), key, fromBase64(packet.ciphertext));
+    if (![1, 2].includes(packet?.version) || typeof packet.ciphertext !== "string") throw Error("无法读取加密记录");
+    const bytes = await crypto.subtle.decrypt(cipherParams(name, packet.vault, fromBase64(packet.iv), packet.version), key, fromBase64(packet.ciphertext));
     return JSON.parse(decoder.decode(bytes));
   }
 
@@ -155,6 +158,33 @@ const Moments = (() => {
 
   function validPhoto(photo) {
     return typeof photo === "string" && photo.length <= 165000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo);
+  }
+
+  function attachmentName(value, fallback = "附件") {
+    const name = value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "_").replace(/^[.\s]+/, "").trimEnd();
+    if (name.length <= 120) return name || fallback;
+    const extension = /\.[a-z0-9]{1,10}$/i.exec(name)?.[0] || "";
+    return name.slice(0, 120 - extension.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + extension;
+  }
+
+  function attachmentsFor(record) {
+    if (record?.attachments) return record.attachments.slice();
+    return validPhoto(record?.photo) ? [{ name: "照片.jpg", photo: true, data: record.photo.slice(photoPrefix.length) }] : [];
+  }
+
+  const attachmentBytes = ({ data }) => data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+  const totalAttachmentBytes = list => list.reduce((total, file) => total + attachmentBytes(file), 0);
+  const sizeLabel = size => size >= 1024 ? `${(size / 1024).toFixed(size >= 10240 ? 0 : 1)} KB` : `${size} B`;
+  const photoSource = file => photoPrefix + file.data;
+
+  function validAttachments(list) {
+    return Array.isArray(list) && list.length <= maxAttachments && list.every(file =>
+      file && typeof file.name === "string" && attachmentName(file.name) === file.name &&
+      typeof file.photo === "boolean" && typeof file.data === "string" &&
+      file.data.length <= Math.ceil(attachmentLimit / 3) * 4 && file.data.length % 4 === 0 &&
+      /^[A-Za-z0-9+/]*={0,2}$/.test(file.data) && attachmentBytes(file) >= 0 &&
+      (!file.photo || validPhoto(photoSource(file)))
+    ) && totalAttachmentBytes(list) <= attachmentLimit;
   }
 
   function knownTags() {
@@ -324,7 +354,8 @@ const Moments = (() => {
     return record &&
       typeof record.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(record.date) &&
       typeof record.title === "string" && typeof record.body === "string" &&
-      typeof record.created === "string" && Array.isArray(record.tags) && record.tags.every(tag => typeof tag === "string");
+      typeof record.created === "string" && Array.isArray(record.tags) && record.tags.every(tag => typeof tag === "string") &&
+      (!Object.hasOwn(record, "attachments") || validAttachments(record.attachments));
   }
 
   async function compressPhoto(file) {
@@ -356,6 +387,48 @@ const Moments = (() => {
       if (validPhoto(jpeg)) return jpeg;
     }
     throw Error("这张照片无法压缩，请试试另一张。");
+  }
+
+  async function readAttachment(file) {
+    if (/^image\/(jpeg|png|webp)$/.test(file.type)) {
+      const jpeg = await compressPhoto(file);
+      const base = attachmentName(file.name.replace(/\.[^.]*$/, ""), "照片");
+      return { name: base.slice(0, 116) + ".jpg", photo: true, data: jpeg.slice(photoPrefix.length) };
+    }
+    if (file.size > attachmentLimit) throw Error("单个文件不能超过 1 MB。");
+    return { name: attachmentName(file.name), photo: false, data: base64(new Uint8Array(await file.arrayBuffer())) };
+  }
+
+  function attachmentRows(list, editing = false) {
+    return list.map((file, i) => `<li class="moment-file">
+      ${file.photo ? `<img class="${editing ? "moment-file-thumbnail" : "moment-detail-photo"}" src="${photoSource(file)}" alt="">` : ""}
+      <div class="moment-file-line">
+        <div class="moment-file-info"><span class="moment-file-name">${esc(file.name)}</span><span class="muted moment-file-size">${sizeLabel(attachmentBytes(file))}</span></div>
+        ${editing ? `<button type="button" class="btn small" data-remove-attachment="${i}" aria-label="移除 ${esc(file.name)}">移除</button>`
+          : `<button type="button" class="btn small" data-download-attachment="${i}" aria-label="下载 ${esc(file.name)}">下载</button>`}
+      </div>
+    </li>`).join("");
+  }
+
+  function bindAttachmentDownloads(container, record) {
+    const files = attachmentsFor(record);
+    container.querySelectorAll("[data-download-attachment]").forEach(button => {
+      button.onclick = async () => {
+        const file = files[Number(button.dataset.downloadAttachment)];
+        button.disabled = true;
+        try {
+          if (DashboardSync.native) await DashboardSync.rpc("exportAttachment", { name: file.name, data: file.data });
+          else {
+            const mime = file.photo ? "image/jpeg" : "application/octet-stream";
+            await DashboardSync.download(file.name, fromBase64(file.data), mime);
+          }
+        } catch (error) {
+          if (button.isConnected) toast(error.message || "未能下载附件");
+        } finally {
+          button.disabled = false;
+        }
+      };
+    });
   }
 
   function bindTags(form, originalTags) {
@@ -417,7 +490,7 @@ const Moments = (() => {
   function openEditor(entry, date = todayISO()) {
     if (!keys.size) return;
     const editing = entry?.record;
-    let photo = validPhoto(editing?.photo) ? editing.photo : "";
+    const attachments = attachmentsFor(editing);
     const name = entry?.name || entryPrefix + crypto.randomUUID();
     const vault = entry?.packet.vault || keys.keys().next().value;
     const key = keys.get(vault);
@@ -442,56 +515,81 @@ const Moments = (() => {
             <div id="momentTagChoices" class="moment-tag-picker"></div>
           </div>
         </div>
-        <div class="moment-photo-field">
-          <label class="field">照片（选填）<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
-          <div class="moment-photo-preview" ${photo ? "" : "hidden"}><img alt="所选照片"><button type="button" class="btn small" data-remove-photo>移除照片</button></div>
+        <div class="field moment-file-field">
+          <div class="moment-files-head"><span>附件（选填）</span><button type="button" class="btn small" id="momentPickFiles">＋ 添加文件</button></div>
+          <input name="files" type="file" multiple hidden>
+          <span class="muted moment-file-hint">最多 ${maxAttachments} 个，共 1 MB。JPG、PNG、WebP 会先压缩。</span>
+          <span class="moment-error" id="momentFileError" role="status" hidden></span>
+          <ul class="moment-file-list moment-file-editor" id="momentFileList" aria-label="已选附件"></ul>
+          <span class="muted moment-file-size" id="momentFileStatus" role="status"></span>
         </div>
         <label class="moment-check"><input name="favorite" type="checkbox" ${editing?.favorite ? "checked" : ""}>收藏这条</label>
-        <p class="moment-error" role="status" hidden></p>
+        <p class="moment-error" id="momentEditorError" role="status" hidden></p>
         <div class="modal-actions"><button class="btn ghost" type="button" data-close>取消</button><button class="btn primary moment-primary" type="submit">保存</button></div>
       </form>`);
     const form = $("#momentEditor");
     const collectTags = bindTags(form, editing?.tags || []);
-    const photoPreview = form.querySelector(".moment-photo-preview");
+    const input = form.elements.files;
+    const picker = form.querySelector("#momentPickFiles");
+    const list = form.querySelector("#momentFileList");
+    const fileStatus = form.querySelector("#momentFileStatus");
+    const fileError = form.querySelector("#momentFileError");
     const button = form.querySelector("button[type=submit]");
-    const message = form.querySelector(".moment-error");
+    const message = form.querySelector("#momentEditorError");
     const generation = lockGeneration;
     const isActive = () => form.isConnected && generation === lockGeneration;
     const showError = text => { message.textContent = text; message.hidden = !text; };
-    function updatePhoto() {
-      photoPreview.hidden = !photo;
-      if (photo) photoPreview.querySelector("img").src = photo;
-      else photoPreview.querySelector("img").removeAttribute("src");
+    const showFileError = text => { fileError.textContent = text; fileError.hidden = !text; };
+    function updateAttachments() {
+      list.hidden = !attachments.length;
+      list.innerHTML = attachmentRows(attachments, true);
+      fileStatus.textContent = attachments.length ? `${attachments.length} 个附件 · ${sizeLabel(totalAttachmentBytes(attachments))}` : "";
     }
-    updatePhoto();
-    let photoRequest = 0;
-    form.elements.photo.onchange = async () => {
-      const file = form.elements.photo.files[0];
-      if (!file) return;
-      const request = ++photoRequest;
-      button.disabled = true;
-      showError("");
+    function setBusy(busy) {
+      button.disabled = picker.disabled = input.disabled = busy;
+      list.querySelectorAll("button").forEach(remove => { remove.disabled = busy; });
+    }
+    updateAttachments();
+    picker.onclick = () => input.click();
+    input.onchange = async () => {
+      const files = [...input.files];
+      input.value = "";
+      if (!files.length || button.disabled) return;
+      showFileError("");
+      if (files.length + attachments.length > maxAttachments) {
+        showFileError(`每条最多 ${maxAttachments} 个附件。这次选择未添加，已有附件不变。`);
+        return;
+      }
+      setBusy(true);
+      fileStatus.textContent = "正在读取附件…";
       try {
-        const jpeg = await compressPhoto(file);
-        if (request !== photoRequest || !isActive()) return;
-        photo = jpeg;
-        updatePhoto();
+        const added = [];
+        let size = totalAttachmentBytes(attachments);
+        for (const file of files) {
+          const attachment = await readAttachment(file);
+          if (!isActive()) return;
+          size += attachmentBytes(attachment);
+          if (size > attachmentLimit) throw Error("每条的附件合计不能超过 1 MB。");
+          added.push(attachment);
+        }
+        attachments.push(...added);
       } catch (error) {
-        if (request === photoRequest && isActive()) showError(error.message);
+        if (isActive()) showFileError(`${error.message || "文件读取失败。"}这次选择未添加，已有附件不变。`);
       } finally {
-        if (request === photoRequest && isActive()) {
-          button.disabled = false;
-          form.elements.photo.value = "";
+        if (isActive()) {
+          updateAttachments();
+          setBusy(false);
         }
       }
     };
-    form.querySelector("[data-remove-photo]").onclick = () => {
-      photoRequest++;
-      photo = "";
-      form.elements.photo.value = "";
-      button.disabled = false;
+    list.onclick = event => {
+      const remove = event.target.closest("[data-remove-attachment]");
+      if (!remove || button.disabled) return;
+      attachments.splice(Number(remove.dataset.removeAttachment), 1);
       showError("");
-      updatePhoto();
+      showFileError("");
+      updateAttachments();
+      if (!event.detail) (list.querySelector("button") || picker).focus();
     };
     form.onsubmit = async event => {
       event.preventDefault();
@@ -504,18 +602,18 @@ const Moments = (() => {
         // Older apps require this field to read the record. The current UI uses tags only.
         kind: editing?.kind === "detail" ? "detail" : "together",
         date: form.elements.date.value, title: form.elements.title.value.trim(), body, tags,
-        favorite: form.elements.favorite.checked, photo, created
+        favorite: form.elements.favorite.checked, created,
+        ...(attachments.length ? { attachments } : {})
       };
-      button.disabled = true;
-      form.elements.photo.disabled = true;
-      form.querySelector("[data-remove-photo]").disabled = true;
+      setBusy(true);
       showError("");
       try {
-        const packet = await seal(key, name, vault, record);
+        // Older pages must not be able to open and overwrite a record with attachments.
+        const packet = await seal(key, name, vault, record, attachments.length ? 2 : 1);
         if (!isActive()) return;
         const vaultSize = Object.entries(settings()).reduce((size, [id, value]) =>
           id !== name && id.startsWith(entryPrefix) ? size + (value?.ciphertext?.length || 0) : size, packet.ciphertext.length);
-        if (vaultSize > 2500000) throw Error("点滴的同步空间已满，可以移除一些照片后再试。");
+        if (vaultSize > 2500000) throw Error("点滴的同步空间已满，可以移除一些附件后再试。");
         settings()[name] = packet;
         await syncClient.commit(state.db);
         if (isActive()) {
@@ -527,18 +625,18 @@ const Moments = (() => {
       } catch (error) {
         if (isActive()) showError(error.message || "保存未完成，请重试。");
       } finally {
-        button.disabled = false;
-        form.elements.photo.disabled = false;
-        form.querySelector("[data-remove-photo]").disabled = false;
+        setBusy(false);
       }
     };
   }
 
   function detailBody(record) {
+    const attachments = attachmentsFor(record);
     return `<p class="moment-meta"><time>${esc(fmtCN(record.date))}</time>${record.favorite ? '<span class="moment-star" aria-label="已收藏">★</span>' : ""}</p>
       <div class="moment-body">${esc(record.body)}</div>
       ${record.tags.length ? `<p class="moment-tags">${record.tags.map(tag => `<span>#${esc(tag)}</span>`).join("")}</p>` : ""}
-      ${validPhoto(record.photo) ? `<img class="moment-detail-photo" src="${record.photo}" alt="记录照片">` : ""}`;
+      ${attachments.length ? `<section class="moment-files"><h4>附件 · ${attachments.length}</h4>
+        <ul class="moment-file-list">${attachmentRows(attachments)}</ul></section>` : ""}`;
   }
 
   function openDetail(entry, sameDay) {
@@ -559,6 +657,7 @@ const Moments = (() => {
             : '<button class="btn small danger" type="button" id="momentDelete">删除</button><button class="btn primary moment-primary" type="button" id="momentEdit">编辑</button>'}
         </div>
       </div>`);
+    bindAttachmentDownloads($("#modalBody"), record);
     if (sameDay) {
       $("#momentAddOnDay").onclick = () => openEditor(null, record.date);
       if (sameDay.length > 1) {
@@ -591,7 +690,7 @@ const Moments = (() => {
       if (packet === null) return { version, summary: "<p>此版本删除了记录。</p>" };
       try {
         const value = await unseal(keys.get(packet.vault), name, packet);
-        if (validRecord(value)) return { version, summary: `<h4>${esc(value.title || "点滴记录")}</h4>${detailBody(value)}` };
+        if (validRecord(value)) return { version, record: value, summary: `<h4>${esc(value.title || "点滴记录")}</h4>${detailBody(value)}` };
       } catch {}
       return { version, summary: "<p>此版本需要另一把密码才能查看。</p>", unreadable: true };
     }));
@@ -601,6 +700,7 @@ const Moments = (() => {
       <section class="conflict-version">${summary}
         ${unreadable ? "" : `<button class="btn small" type="button" data-moment-use="${i}">采用此版本</button>`}
       </section>`).join("")}</div>`);
+    $$("#modalBody .conflict-version").forEach((section, index) => bindAttachmentDownloads(section, variants[index].record));
     $$("#modalBody [data-moment-use]").forEach(button => {
       button.onclick = async () => {
         if (!confirm("保留选中的版本并结束这次核对？")) return;

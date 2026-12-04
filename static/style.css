@@ -788,9 +788,21 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .moment-versions, .moment-error { color: var(--danger); }
 .moment-error { margin: 8px 0 12px; font-size: 13px; overflow-wrap: anywhere; }
 .moment-body { margin: 14px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.moment-detail-photo { display: block; max-width: 100%; max-height: 420px; margin: 14px 0; border-radius: 12px; }
-.moment-photo-preview { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.moment-photo-preview img { width: 60px; height: 60px; border-radius: 8px; object-fit: cover; }
+.moment-files { margin: 16px 0; }
+.moment-files h4 { margin: 0 0 8px; font-size: 14px; }
+.moment-files-head, .moment-file-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.moment-file-hint, .moment-file-size { font-size: 12px; }
+.moment-file-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.moment-file-list[hidden] { display: none; }
+.moment-files .moment-file-list { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.moment-file { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel2); }
+.moment-file-info { min-width: 0; display: grid; }
+.moment-file-name { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.moment-file-line button { flex: 0 0 auto; }
+.moment-file-editor .moment-file { display: flex; align-items: center; gap: 8px; }
+.moment-file-editor .moment-file-line { flex: 1; }
+.moment-file-thumbnail { width: 43px; height: 43px; border-radius: 7px; object-fit: cover; flex: 0 0 auto; }
+.moment-detail-photo { display: block; width: 100%; max-height: 300px; margin-bottom: 8px; border-radius: 7px; object-fit: contain; }
 .moment-check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .moment-check input { width: 18px; height: 18px; accent-color: #a43d59; }
 @media (max-width: 600px) {

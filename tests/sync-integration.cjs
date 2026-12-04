@@ -2,7 +2,7 @@ const {chromium}=require(process.env.DASHBOARD_TEST_PLAYWRIGHT || 'playwright');
 const {startTestServer}=require('./browser-server.cjs');
 (async()=>{
  const fixture=await startTestServer();
- const browser=await chromium.launch({headless:true,args:['--no-sandbox']}).catch(async error=>{await fixture.close();throw error;});const files=new Map();let etag=0,network=true;const pages=[],contexts=[],exports=[];
+ const browser=await chromium.launch({headless:true,args:['--no-sandbox']}).catch(async error=>{await fixture.close();throw error;});const files=new Map();let etag=0,network=true;const pages=[],contexts=[],exports=[],attachmentExports=[];
  async function device(){
   const c=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});contexts.push(c);let config={enabled:false,email:'',folder:'personal-dashboard-v1',hasPassword:false};
   await c.exposeBinding('mockNativeRPC',async(source,id,request)=>{
@@ -11,6 +11,7 @@ const {startTestServer}=require('./browser-server.cjs');
     if(action==='configGet')value=config;
     else if(action==='configSave'){config={...config,...args,hasPassword:true};delete config.password;value=config;}
     else if(action==='export'){exports.push(JSON.parse(args.text));value=true;}
+    else if(action==='exportAttachment'){attachmentExports.push(args);value=true;}
     else if(action==='dav'){
      if(!network)throw Error('模拟断网');
      if(args.op==='mkdir')value={};
@@ -67,6 +68,36 @@ const {startTestServer}=require('./browser-server.cjs');
   assert.equal(await a.locator('[data-view="review"],#view-review').count(),0);
   await a.evaluate(()=>exportFullBackup());assert(exports.at(-1)._sync);assert(!JSON.stringify(exports.at(-1)).includes('not-real'));assert.equal(files.size,3);
   assert.equal(exports.at(-1).reviews['2021-10-02'],'示例旧回顾\n第二行');
+  // Android-style sync carries only ciphertext. A second device can unlock
+  // the note and download the exact bytes through its native save bridge.
+  const password='mock-device-vault-2026';
+  const today=await a.evaluate(()=>todayISO());
+  const attachmentName='native-fixture.bin', binary=Buffer.from([0,255,1,128,2]);
+  async function unlock(p, setup=false){
+   await p.locator('#bottomNav [data-view=moments]').click();
+   await p.locator('#momentUnlock input[name=password]').fill(password);
+   if(setup)await p.locator('#momentUnlock input[name=confirmation]').fill(password);
+   await p.locator('#momentUnlock button').click();
+   await p.locator('#momentCalendarGrid').waitFor();
+  }
+  await unlock(a,true);
+  await a.locator(`[data-moment-day="${today}"]`).click();
+  await a.locator('#momentEditor [name=body]').fill('安卓附件同步测试');
+  await a.locator('#momentEditor [name=files]').setInputFiles({name:attachmentName,mimeType:'application/octet-stream',buffer:binary});
+  await a.locator('#momentFileList li').waitFor();
+  await a.locator('#momentEditor button[type=submit]').click();
+  await a.locator('#modalOverlay').waitFor({state:'hidden'});
+  await tick(a);await tick(b);
+  assert(![...files.values()].some(file=>file.body.includes(attachmentName)||file.body.includes(password)));
+  await unlock(b);
+  await b.locator(`[data-moment-day="${today}"]`).click();
+  await b.getByRole('button',{name:'下载 '+attachmentName}).click();
+  await b.getByRole('button',{name:'下载 '+attachmentName}).evaluate(button=>new Promise(resolve=>{
+   if(!button.disabled)resolve();
+   else new MutationObserver((_,observer)=>{if(!button.disabled){observer.disconnect();resolve();}}).observe(button,{attributes:true});
+  }));
+  assert.deepEqual(attachmentExports.at(-1),{name:attachmentName,data:binary.toString('base64')});
+  await b.locator('#modalClose').click();
   // Truncated remote JSON must cause an error, preserving all local records.
   const count=await a.evaluate(()=>state.db.todos.length);files.set('device-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json',{body:'{bad',etag:'bad'});await tick(a);assert(await a.evaluate(()=>!!syncClient.cloudError));assert.equal(await a.evaluate(()=>state.db.todos.length),count);
   for(const p of pages){assert.deepEqual(p.errors,[]);assert.equal(await p.locator('[data-view="schedule"],[data-modal="todo"]').count(),0);assert.equal(await p.evaluate(()=>state.db.todos.length),1);assert.equal(await p.evaluate(()=>state.db.todos[0].title),'保留的旧日程');}
