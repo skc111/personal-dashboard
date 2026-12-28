@@ -44,7 +44,7 @@ async function seed(page){
     for(let d=1;d<=days;d++)for(let i=0;i<15;i++)state.db.todos.push({id:`layout-${d}-${i}`,date:`${ym}-${String(d).padStart(2,'0')}`,title:'旧日程保留-'+i,start:`${String(i+6).padStart(2,'0')}:00`,end:`${String(i+6).padStart(2,'0')}:30`,priority:'normal',done:i<12,note:'SYNTHETIC_LONG_TEXT_'.repeat(12)});
     state.db.subjects.push({id:'layout-subject',name:long,teacher:'示例教师 / 3 学分',exam:long.repeat(5),notes:long,points:Array.from({length:12},(_,i)=>({id:`layout-point-${i}`,title:long,date:todayISO(),detail:('测试段落\n').repeat(5)})),questions:[{id:'layout-question',text:long,answer:long,done:false,date:todayISO()}],materials:[{id:'layout-material',title:long,url:'https://example.com/material'}]});
     state.db.trips.push({id:'layout-trip',city:'虚构城市旅行账本测试'.repeat(3),startDate:todayISO(),endDate:todayISO(),note:long});
-    for(let i=0;i<10;i++)state.db.transactions.push({id:`layout-trans-${i}`,date:todayISO(),type:i===9?'income':'expense',amount:12345.67,category:i===9?'工资':'餐饮',note:long,tripId:i%2?'layout-trip':''});
+    for(let i=0;i<10;i++)state.db.transactions.push({id:`layout-trans-${i}`,date:todayISO(),type:i===9?'income':'expense',amount:12345.67,category:i===9?'工资':'餐饮',note:long,tripId:i%2?'layout-trip':'',meals:i===0?['lunch']:i===1?['dinner']:[]});
     state.db.deadlines.push({id:'layout-ddl',title:long,date:todayISO(),time:'23:59',note:long.repeat(3),done:false});
     await save();render();
   });
@@ -84,6 +84,8 @@ async function seed(page){
             const today = page.locator('#financeCalendarGrid [aria-current=date]');
             assert(await today.isVisible());
             assert.equal(await today.locator('.finance-day-amount').count(),2);
+            assert.equal(await today.locator('.meal-dot.filled').count(),2);
+            assert(await today.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.querySelector('.finance-meals').getBoundingClientRect().top>=el.querySelector('.ledger-income').getBoundingClientRect().bottom));
             assert.equal(await page.locator('#financeCalendarGrid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),7);
             await today.click();
             await bounds(page,`${width}/${theme}/calendar-day`);

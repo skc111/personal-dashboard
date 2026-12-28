@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>个人成长面板</title>
-  <link rel="stylesheet" href="style.css?v=1.0.11">
+  <link rel="stylesheet" href="style.css?v=1.0.12">
 </head>
 <body>
 <div class="app">
@@ -89,7 +89,9 @@
             <button type="button" class="btn small" id="financeLayoutToggle" aria-controls="financeCalendar transList">切换到列表</button>
           </div>
           <div id="financeCalendar">
-            <div class="muted finance-calendar-hint finance-calendar-legend">− 支出 · + 收入（元）</div>
+            <div class="muted finance-calendar-hint finance-calendar-legend">
+              <span>− 支出 · + 收入（元）</span><span>左午饭 · 右晚饭（实心已记）</span>
+            </div>
             <div class="finance-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
             <div id="financeCalendarGrid" class="finance-calendar-grid" role="group" aria-label="收支日历"></div>
             <div id="financeCalendarHint" class="muted finance-calendar-hint"></div>
@@ -129,10 +131,10 @@
   </div>
 </div>
 
-<script src="sync-core.js?v=1.0.11" defer></script>
-<script src="sync-client.js?v=1.0.11" defer></script>
-<script src="sync-ui.js?v=1.0.11" defer></script>
-<script src="moments.js?v=1.0.11" defer></script>
-<script src="app.js?v=1.0.11" defer></script>
+<script src="sync-core.js?v=1.0.12" defer></script>
+<script src="sync-client.js?v=1.0.12" defer></script>
+<script src="sync-ui.js?v=1.0.12" defer></script>
+<script src="moments.js?v=1.0.12" defer></script>
+<script src="app.js?v=1.0.12" defer></script>
 </body>
 </html>

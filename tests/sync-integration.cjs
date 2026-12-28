@@ -42,11 +42,17 @@ const {startTestServer}=require('./browser-server.cjs');
   assert.equal(await b.evaluate(()=>state.db.deadlines[0].title),'原截止事项');assert.equal(await b.evaluate(()=>state.db.transactions[0].tripId),'trip');
   // Both devices offline: distinct inserts and competing edits to the same ID.
   network=false;
-  await edit(a,async()=>{state.db.deadlines[0].title='手机改截止事项';state.db.transactions.push({id:'a-expense',type:'expense',amount:6,category:'餐饮',date:todayISO()});await save();});
+  await edit(a,async()=>{state.db.deadlines[0].title='手机改截止事项';state.db.transactions.push({id:'a-expense',type:'expense',amount:6,category:'餐饮',date:todayISO(),meals:['dinner']});await save();});
   await edit(b,async()=>{state.db.deadlines[0].title='电脑改截止事项';state.db.transactions.push({id:'b-expense',type:'expense',amount:8,category:'交通',date:todayISO()});await save();});
   await tick(a);assert(await a.evaluate(()=>!!syncClient.cloudError));
   await a.reload();await a.waitForFunction(()=>syncClient?.ready);await a.evaluate(()=>clearInterval(syncClient.timer));assert.equal(await a.evaluate(()=>state.db.deadlines[0].title),'手机改截止事项');
   network=true;await tick(a);await tick(b);await tick(a);await tick(b);
+  for(const p of [a,b]){
+    await p.locator('#bottomNav [data-view=finance]').click();
+    const today=p.locator('#financeCalendarGrid [aria-current=date]');
+    assert.equal(await today.locator('.meal-dot.filled').count(),2,'both the old lunch note and synced dinner marker should count');
+    await p.locator('#bottomNav [data-view=dashboard]').click();
+  }
   for(const p of[a,b]){assert.equal(await p.evaluate(()=>state.db.transactions.length),3);assert.equal(await p.evaluate(()=>DashboardSyncCore.conflicts(syncClient.doc).length),1);}
   // Resolve conflict, then sync a deletion. A stale cloud snapshot cannot revive it.
   await a.evaluate(async()=>{const c=DashboardSyncCore.conflicts(syncClient.doc)[0];await syncClient.resolve(c.key,{context:syncClient.doc.records[c.key],value:c.versions.find(v=>v.value.title==='手机改截止事项').value});});

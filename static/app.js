@@ -130,6 +130,11 @@ const MODALS = {
           <label class="field">分类<select id="transCategory"></select></label>
           <label class="field">日期<input type="date" id="transDate" required value="${todayISO()}"></label>
         </div>
+        <div id="transMeals" role="group" aria-label="餐次">
+          <span class="muted">餐次（选填）</span>
+          <label><input type="checkbox" name="meal" value="lunch">午饭</label>
+          <label><input type="checkbox" name="meal" value="dinner">晚饭</label>
+        </div>
         <label class="field">归属旅行<select id="transTrip"></select></label>
         <label class="field">备注（可换行）<textarea id="transNote" rows="2" placeholder="可选"></textarea></label>
         <div class="modal-actions"><button class="btn ghost" type="button" data-close>取消</button><button class="btn primary" type="submit">保存</button></div>
@@ -319,6 +324,40 @@ function refreshCatOptions() {
   const type = segVal("transTypeSeg") || "expense";
   const cats = type === "income" ? state.db.settings.incomeCategories : state.db.settings.categories;
   $("#transCategory").innerHTML = cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  $("#transMeals").hidden = type !== "expense";
+  updateMealChecks();
+}
+
+// A deliberate selection (including clearing both boxes) overrides text hints.
+// Old records have no meals field; derive their dots without changing the data.
+const mealLabels = { lunch: "午饭", dinner: "晚饭" };
+const mealKeys = Object.keys(mealLabels);
+function transactionMeals(t) {
+  if (t.type !== "expense") return [];
+  if (Array.isArray(t.meals)) return mealKeys.filter(key => t.meals.includes(key));
+  return mealsFromText(t);
+}
+
+function mealsFromText(t) {
+  const text = [t.category, t.note].join(" ");
+  const meals = [];
+  if (/午[饭餐]|中饭/.test(text)) meals.push("lunch");
+  if (/晚[饭餐]/.test(text)) meals.push("dinner");
+  return meals;
+}
+
+function updateMealChecks(record) {
+  const group = $("#transMeals");
+  if (record) group.toggleAttribute("data-manual", Array.isArray(record.meals));
+  if (!record && group.hasAttribute("data-manual")) return;
+  const meals = transactionMeals(record || { type: "expense", category: $("#transCategory").value, note: $("#transNote").value });
+  group.querySelectorAll("input").forEach(box => { box.checked = meals.includes(box.value); });
+}
+
+function transactionTitle(t) {
+  const labels = Array.isArray(t.meals)
+    ? transactionMeals(t).filter(key => !mealsFromText(t).includes(key)).map(key => mealLabels[key]) : [];
+  return [t.category, ...labels, t.note].filter(Boolean).map(esc).join(" · ");
 }
 function fillSettings() {
   setSeg("themeSeg", state.db.settings.theme);
@@ -389,7 +428,7 @@ function renderDashboard() {
     <div class="stat-card"><div class="stat-ico">💰</div><div><div class="label">今日支出</div><div class="value">${money(todayMainExp)}</div><div class="sub">${todayMain.length} 笔${todayTripExp ? ` · 旅行 ${money(todayTripExp)} 另计` : ""}</div></div></div>
     <div class="stat-card"><div class="stat-ico">📚</div><div><div class="label">课程总结</div><div class="value">${courses.length} 篇</div><div class="sub">${[...new Set(courses.map((c) => esc(c.course)))].join("、") || "暂无"}</div></div></div>`;
   $("#dashFinance").innerHTML = trans.length
-    ? trans.map((t) => `<div class="mini-row"><span class="mini-title">${esc(t.category)}${t.note ? " · " + esc(t.note) : ""}</span><span class="mini-amount" style="color:${t.type === "income" ? "var(--ok)" : "var(--danger)"}">${t.type === "income" ? "+" : "-"}${money(t.amount)}</span></div>`).join("")
+    ? trans.map((t) => `<div class="mini-row"><span class="mini-title">${transactionTitle(t)}</span><span class="mini-amount" style="color:${t.type === "income" ? "var(--ok)" : "var(--danger)"}">${t.type === "income" ? "+" : "-"}${money(t.amount)}</span></div>`).join("")
     : emptyHTML("💰", "今天还没有记账", "trans");
   $("#dashCourses").innerHTML = courses.length
     ? courses.map((c) => `<div class="mini-row"><span class="mini-title">${esc(c.course)}｜${esc(c.topic)}</span></div>`).join("")
@@ -728,7 +767,7 @@ function transactionRow(t, showDate = true) {
   const type = income ? "income" : "expense";
   return `<div class="item transaction-item" data-id="${esc(t.id)}">
     <div class="body">
-      <div class="title">${esc(t.category)}${t.note ? " · " + esc(t.note) : ""}</div>
+      <div class="title">${transactionTitle(t)}</div>
       <div class="meta">${showDate ? `<span>${esc(t.date)}</span>` : ""}<span class="badge ${type}">${income ? "收入" : "支出"}</span>${t.tripId ? '<span class="badge">旅行</span>' : ""}</div>
     </div>
     <b class="ledger-${type}">${income ? "+" : "−"}${money(t.amount)}</b>
@@ -782,14 +821,18 @@ function renderFinanceDetails(records = financeMonthRecords()) {
     const date = `${month}-${pad2(i + 1)}`;
     const day = byDay.get(date) || [];
     const { income, expense, hasIncome, hasExpense } = ledgerTotals(day);
+    const meals = new Set(day.flatMap(transactionMeals));
+    const mealStatus = mealKeys.map(key => mealLabels[key] + (meals.has(key) ? "已记" : "未记")).join("，");
     const summary = [fmtCN(date), day.length ? `${day.length} 笔` : "暂无记录",
-      hasExpense ? `支出 ${money(expense)}` : "", hasIncome ? `收入 ${money(income)}` : ""].filter(Boolean).join("，");
+      hasExpense ? `支出 ${money(expense)}` : "", hasIncome ? `收入 ${money(income)}` : "", mealStatus].filter(Boolean).join("，");
     return `<button type="button" class="finance-calendar-day${day.length ? " has-records" : ""}" data-ledger-date="${date}"
       ${date === today ? 'aria-current="date"' : ""} aria-pressed="${date === state.financeDay}" aria-controls="financeDayDetail"
       aria-label="${summary}" title="${summary}">
       <span class="finance-day-number">${i + 1}</span>
       ${hasExpense ? `<span class="ledger-expense finance-day-amount">−${ledgerCellAmount(expense)}</span>` : ""}
       ${hasIncome ? `<span class="ledger-income finance-day-amount">+${ledgerCellAmount(income)}</span>` : ""}
+      <span class="finance-meals" aria-hidden="true">${mealKeys.map(key =>
+        `<span class="meal-dot${meals.has(key) ? " filled" : ""}" data-meal="${key}"></span>`).join("")}</span>
     </button>`;
   }).join("") + blank.repeat((7 - (offset + days) % 7) % 7);
   renderFinanceDay();
@@ -823,7 +866,7 @@ function tripDetailHTML(trip) {
     </div>
     ${Object.keys(byCat).length ? `<div class="panel slim" style="margin:10px 0">${Object.entries(byCat).sort((x, y) => y[1] - x[1]).map(([c, v]) => `<div class="legend-row"><span>${esc(c)}</span><b>${money(v)} · ${Math.round(v / total * 100)}%</b></div>`).join("")}</div>` : ""}
     ${list.length ? list.map((t) => `<div class="item transaction-item" data-id="${t.id}">
-      <div class="body"><div class="title">${esc(t.category)}${t.note ? " · " + esc(t.note) : ""}</div>
+      <div class="body"><div class="title">${transactionTitle(t)}</div>
       <div class="meta"><span>${t.date}</span><span class="badge ${t.type}">${t.type === "income" ? "收入" : "支出"}</span></div></div>
       <b style="color:${t.type === "income" ? "var(--ok)" : "var(--danger)"}">${t.type === "income" ? "+" : "-"}${money(t.amount)}</b>
       <div class="ops"><button class="btn small" data-action="editTrans">编辑</button><button class="btn small danger" data-action="delTrans">删除</button></div>
@@ -865,8 +908,8 @@ function loadSample() {
 
 /* ================= CSV ================= */
 function exportCSV() {
-  const rows = [["日期", "类型", "金额", "分类", "旅行", "备注"]];
-  sortBy(state.db.transactions, ["date"]).forEach((t) => rows.push([t.date, t.type === "income" ? "收入" : "支出", t.amount.toFixed(2), t.category, (state.db.trips || []).find((x) => x.id === t.tripId)?.city || "", t.note || ""]));
+  const rows = [["日期", "类型", "金额", "分类", "旅行", "备注", "餐次"]];
+  sortBy(state.db.transactions, ["date"]).forEach((t) => rows.push([t.date, t.type === "income" ? "收入" : "支出", t.amount.toFixed(2), t.category, (state.db.trips || []).find((x) => x.id === t.tripId)?.city || "", t.note || "", transactionMeals(t).map(key => mealLabels[key]).join("、")]));
   const csv = "\uFEFF" + rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
   DashboardSync.download(`记账明细-${todayISO()}.csv`,csv,"text/csv").catch(e=>toast(e.message));
 }
@@ -930,7 +973,14 @@ function submitTrans() {
   const id = $("#transId").value;
   const data = { date: $("#transDate").value, type: segVal("transTypeSeg"), amount: Number($("#transAmount").value), category: $("#transCategory").value, note: $("#transNote").value.trim(), tripId: $("#transTrip").value };
   if (!data.amount || data.amount <= 0) return;
-  if (id) Object.assign(state.db.transactions.find((x) => x.id === id), data);
+  if (data.type === "expense" && $("#transMeals").hasAttribute("data-manual")) {
+    data.meals = $$("#transMeals input:checked").map(box => box.value);
+  }
+  if (id) {
+    const record = state.db.transactions.find(x => x.id === id);
+    if (data.type !== "expense") delete record.meals;
+    Object.assign(record, data);
+  }
   else state.db.transactions.push({ id: uid(), ...data });
 }
 /* ================= 事件 ================= */
@@ -1002,7 +1052,12 @@ function bindEvents() {
   });
 
   // 弹窗字段与数据导入
+  $("#modalBody").addEventListener("input", e => {
+    if (e.target.id === "transNote") updateMealChecks();
+  });
   $("#modalBody").addEventListener("change", async (e) => {
+    if (e.target.id === "transCategory") updateMealChecks();
+    if (e.target.closest("#transMeals")) $("#transMeals").setAttribute("data-manual", "");
     if (e.target.id === "transDate") autoPickTrip(e.target.value);
     if (e.target.id === "importFile") {
       const f = e.target.files[0]; if (!f) return;
@@ -1075,6 +1130,7 @@ function bindEvents() {
       $("#transId").value = t.id; $("#transDate").value = t.date; setSeg("transTypeSeg", t.type);
       refreshCatOptions(); $("#transCategory").value = t.category;
       $("#transAmount").value = t.amount; $("#transNote").value = t.note || "";
+      updateMealChecks(t);
       refreshTripOptions(t.tripId || "");
     } else if (action === "delTrans") {
       if (confirm("删除这笔记录？")) { db.transactions = db.transactions.filter((x) => x.id !== id); save(); render(); }

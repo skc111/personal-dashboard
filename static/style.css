@@ -289,7 +289,18 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-sof
 [data-theme="dark"] .finance-details { --ledger-expense: var(--danger); --ledger-income: var(--ok); }
 .finance-details > .panel-head, .finance-day-detail .panel-head { gap: 8px; }
 .finance-calendar-hint { font-size: 12px; }
-.finance-calendar-legend { margin-bottom: 8px; }
+.finance-calendar-legend {
+  display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 8px;
+}
+.finance-meals { display: flex; gap: 5px; align-self: flex-start; margin: auto 0 2px 3px; padding-top: 3px; }
+.meal-dot { width: 7px; height: 7px; border: 1px solid var(--muted); border-radius: 50%; }
+.meal-dot.filled { border-color: var(--primary); background: var(--primary); }
+#transMeals {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px;
+  margin: -4px 0 8px; font-size: 13px;
+}
+#transMeals label { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; cursor: pointer; }
+#transMeals input { margin: 0; padding: 0; width: 17px; height: 17px; accent-color: var(--primary); }
 #financeCalendarHint { margin-top: 10px; }
 .finance-weekdays, .finance-calendar-grid {
   display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(3px, .65vw, 8px);
@@ -329,7 +340,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-sof
 }
 @media (max-width: 600px) {
   .panel.finance-details { padding: 12px; }
-  .finance-calendar-day { min-height: 64px; padding: 4px 1px; text-align: center; border-radius: 6px; }
+  .finance-calendar-day { min-height: 74px; padding: 4px 1px; text-align: center; border-radius: 6px; }
+  .finance-meals { align-self: center; margin-left: 0; }
   .finance-day-blank { border-radius: 6px; }
   .finance-day-number { align-self: center; }
   .finance-day-amount { font-size: clamp(9px, 2.75vw, 12px); }
